@@ -65,6 +65,9 @@ public:
 	// Return the package gain, linear (from package_gain_db)
 	float getPackageGain() const;
 
+	// Return parsed loop points flag
+	bool usingLoopPoints() const;
+
 private: // functions
 
 	// helper function to parse behavior variable values
@@ -101,6 +104,7 @@ private: // data
 	string altsound_format;
 	unsigned int skip_count = 0;
 	float package_gain = 1.0f;
+	bool use_loop_points = false;
 };
 
 // ----------------------------------------------------------------------------
@@ -140,6 +144,12 @@ inline unsigned int AltsoundIniProcessor::getSkipCount() const {
 
 inline float AltsoundIniProcessor::getPackageGain() const {
 	return package_gain;
+}
+
+// ----------------------------------------------------------------------------
+
+inline bool AltsoundIniProcessor::usingLoopPoints() const {
+	return use_loop_points;
 }
 
 #endif // ALTSOUND_INI_PROCESSOR_H

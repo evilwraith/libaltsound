@@ -2,7 +2,7 @@
 
 #define ALTSOUND_VERSION_MAJOR 0 // X Digits
 #define ALTSOUND_VERSION_MINOR 6 // Max 2 Digits
-#define ALTSOUND_VERSION_PATCH 7 // Max 2 Digits
+#define ALTSOUND_VERSION_PATCH 8 // Max 2 Digits
 
 #define _ALTSOUND_STR(x) #x
 #define ALTSOUND_STR(x) _ALTSOUND_STR(x)
@@ -48,6 +48,7 @@ typedef enum : uint64_t {
 	ALTSOUND_HARDWARE_GEN_WS = 0x0004000000000,          // Whitestar
 	ALTSOUND_HARDWARE_GEN_WS_1 = 0x0008000000000,        // Whitestar with extra RAM
 	ALTSOUND_HARDWARE_GEN_WS_2 = 0x0010000000000,        // Whitestar with extra DMD
+	ALTSOUND_HARDWARE_GEN_SPIKE1 = 0x40000000000000,     // Stern SPIKE 1: the game's 16-bit sound call ids
 } ALTSOUND_HARDWARE_GEN;
 
 typedef enum {
@@ -106,5 +107,15 @@ ALTSOUNDAPI unsigned int AltSoundGetSampleGroups();
 // ducking (1.0 = as authored). Applies to streams already playing. Persists like the master gain.
 ALTSOUNDAPI void AltSoundSetGroupGain(ALTSOUND_SAMPLE_GROUP group, float gain);
 ALTSOUNDAPI float AltSoundGetGroupGain(ALTSOUND_SAMPLE_GROUP group);
+
+// Host rendering: set before AltSoundInit. AltSound then starts no audio thread of its own and mixes only when
+// the host calls AltSoundRender, on the host's thread. A host that renders as much as its game time advanced
+// keeps AltSound on the game's clock: when the game stands still (paused), what AltSound plays stands still too.
+// Off by default: AltSound mixes in real time on its own thread, as before
+ALTSOUNDAPI void AltSoundSetHostRendering(bool hostRendering);
+// Host rendering only: mixes frameCount frames and hands them to the audio callback before it returns.
+// Returns the frames rendered (0 without host rendering or before AltSoundInit). While nothing plays, the
+// callback gets no frames, which is silence
+ALTSOUNDAPI size_t AltSoundRender(size_t frameCount);
 ALTSOUNDAPI void AltSoundShutdown();
 

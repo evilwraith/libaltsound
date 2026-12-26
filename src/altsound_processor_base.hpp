@@ -55,12 +55,18 @@ public:
 	// external interface to stop playback of the current music stream
 	virtual bool stopMusic() = 0;
 
+	// called from the audio thread for every mixed buffer (time-based processing)
+	virtual void tick() {}
+
 	// ROM volume control accessor/mutator
 	void romControlsVol(const bool use_rom_vol);
 	bool romControlsVol();
 
 	// command recording flag mutator
 	void recordSoundCmds(const bool rec_sound_cmds);
+
+	// loop points flag mutator
+	void useLoopPoints(const bool use_loop_points_in);
 
 	// initialize processing state
 	virtual void init();
@@ -132,6 +138,11 @@ protected: // functions
 	// find available sound channel for sample playback
 	static bool findFreeChannel(unsigned int& channel_out);
 
+	// whether the stream is still tracked in channel_stream[] (io_mutex must be held). A stream end
+	// callback is queued on the audio thread and runs later, when the stream may have been stopped
+	// and freed meanwhile (its AltsoundStreamInfo deleted)
+	static bool isTrackedStream(const AltsoundStreamInfo* stream, unsigned int hstream);
+
 	// set volume on provided stream
 	static bool setStreamVolume(unsigned int hstream, const float vol_in);
 
@@ -171,6 +182,7 @@ private: // data
 	bool de_music = false;
 	std::vector<unsigned int> de_modes; // mode music, most recent last
 	unsigned int de_main = ~0u;         // main theme to return to
+	bool use_loop_points = false;
 	static float global_vol;
 	static float master_vol;
 	static std::array<float, OVERLAY + 1> group_gain;
@@ -214,6 +226,12 @@ inline bool AltsoundProcessorBase::romControlsVol() {
 
 inline void AltsoundProcessorBase::recordSoundCmds(const bool rec_sound_cmds) {
 	rec_snd_cmds = rec_sound_cmds;
+}
+
+// ----------------------------------------------------------------------------
+
+inline void AltsoundProcessorBase::useLoopPoints(const bool use_loop_points_in) {
+	use_loop_points = use_loop_points_in;
 }
 
 // ----------------------------------------------------------------------------

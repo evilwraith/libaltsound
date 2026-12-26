@@ -16,6 +16,8 @@
 #include <atomic>
 #include <condition_variable>
 #include <unordered_map>
+#include <vector>
+#include <algorithm>
 
 StreamArray channel_stream;
 std::mutex io_mutex;
@@ -68,6 +70,21 @@ static float g_limiterGain = 1.0f;
 // Sample groups of the loaded package, see AltSoundGetSampleGroups. Guarded by io_mutex.
 static unsigned int g_sampleGroups = 0;
 
+// Host rendering (AltSoundSetHostRendering): asked for, and in use by the running engine
+static bool g_hostRendering = false;
+static bool g_hostRenderingActive = false;
+// Frames rendered by the host so far: the mixer clock while the host renders
+static std::atomic<uint64_t> g_renderedFrames { 0 };
+static std::vector<float> g_renderBuffer;
+
+uint64_t altsound_mixer_time_ms()
+{
+	if (g_hostRenderingActive)
+		return g_renderedFrames.load() * 1000 / g_sampleRate;
+	return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
 /******************************************************
  * Audio mixing
  *
@@ -75,6 +92,9 @@ static unsigned int g_sampleGroups = 0;
  * mixes every playing ma_sound (volume, channel conversion and resampling
  * included) and hands us the finished buffer through onProcess, which we just
  * forward to the host. miniAudio handles all timing, throttling and buffering.
+ *
+ * With host rendering there is no device and no thread: the host reads the
+ * engine through AltSoundRender, which passes the buffer on the same way.
  ******************************************************/
 
 static void AltsoundEngineProcess(void* pUserData, float* pFramesOut, ma_uint64 frameCount)
@@ -103,6 +123,9 @@ static void AltsoundEngineProcess(void* pUserData, float* pFramesOut, ma_uint64 
             for (uint32_t c = 0; c < g_channels; ++c)
                 frame[c] *= g_limiterGain;
     }
+
+    if (g_pProcessor)
+        g_pProcessor->tick();
 
     std::lock_guard<std::mutex> lock(g_audioMutex);
     if (g_audioCallback)
@@ -369,6 +392,19 @@ void altsound_preprocess_commands(int cmd)
 			break;
 		}
 
+		// Stern SPIKE 1: no sound board, PinMAME reports the game's own sound calls, each the 16-bit id of an entry
+		// of the game's sound effect table. One command per id, whatever the source and new_sound_commands: no
+		// pack was ever keyed on anything else
+		case ALTSOUND_HARDWARE_GEN_SPIKE1: {
+			ALT_DEBUG(0, "Hardware Generation: SPIKE1");
+
+			g_cmdData.stored_command = 0;
+			g_cmdData.cmd_counter = 0;
+			g_cmdData.cmd_filter = 0;
+
+			break;
+		}
+
 		// Bally MPU-17/MPU-35 and every generation without a case above: one byte per sound command for the packs
 		// made for the real sound commands as PinMAME 3.7 and later logs them (new_sound_commands = 1), and always
 		// for the commands a driver logs itself (3.6 and before logged only data writes, so no older pack is keyed
@@ -438,6 +474,15 @@ void altsound_postprocess_commands(const unsigned int combined_cmd)
 			}
 			break;
 
+		// Stern SPIKE 1: calls 3 to 10 are the game's se_quiet_track_0 to _7, which stop what plays on a track;
+		// PinMAME also reports the game's quiet and kill functions as these. Track 0 is the music's
+		case ALTSOUND_HARDWARE_GEN_SPIKE1:
+			if (combined_cmd == 0x0003) { // se_quiet_track_0: stop music
+				ALT_INFO(0, "Stopping MUSIC(5)");
+				g_pProcessor->stopMusic();
+			}
+			break;
+
 		default: break;
 	}
 
@@ -478,14 +523,25 @@ ALTSOUNDAPI bool AltSoundInit(const string& pinmamePath, const string& gameName,
 	g_bufferSizeFrames = bufferSizeFrames;
 
 	g_engine = new ma_engine();
-	g_context = new ma_context();
-	if (altsound_ma_engine_init_null_device(g_channels, g_sampleRate, g_bufferSizeFrames,
-			AltsoundEngineProcess, nullptr, g_context, g_engine) != MA_SUCCESS) {
+	g_hostRenderingActive = g_hostRendering;
+	g_renderedFrames = 0;
+	ma_result engineResult;
+	if (g_hostRenderingActive) {
+		// AltSoundRender reads the engine and passes the buffer on itself (no onProcess)
+		engineResult = altsound_ma_engine_init_no_device(g_channels, g_sampleRate, nullptr, nullptr, g_engine);
+	}
+	else {
+		g_context = new ma_context();
+		engineResult = altsound_ma_engine_init_null_device(g_channels, g_sampleRate, g_bufferSizeFrames,
+			AltsoundEngineProcess, nullptr, g_context, g_engine);
+	}
+	if (engineResult != MA_SUCCESS) {
 		ALT_ERROR(0, "FAILED to initialize miniAudio engine");
 		delete g_engine;
 		g_engine = nullptr;
 		delete g_context;
 		g_context = nullptr;
+		g_hostRenderingActive = false;
 		ALT_OUTDENT;
 		ALT_DEBUG(0, "END AltSoundInit()");
 		return false;
@@ -539,6 +595,9 @@ ALTSOUNDAPI bool AltSoundInit(const string& pinmamePath, const string& gameName,
 	g_pProcessor->recordSoundCmds(ini_proc.recordSoundCmds());
 	g_pProcessor->setSkipCount(ini_proc.getSkipCount());
 	g_newSoundCommands = ini_proc.newSoundCommands();
+	g_pProcessor->useLoopPoints(ini_proc.usingLoopPoints());
+
+	MiniAudio_ClearLoopPointCache(); // a new session may come with changed sample files
 
 	// perform processor initialization (load samples, etc)
 	g_pProcessor->init();
@@ -557,7 +616,8 @@ ALTSOUNDAPI bool AltSoundInit(const string& pinmamePath, const string& gameName,
 	}
 	g_limiterGain = 1.0f;
 
-	altsound_ma_engine_start(g_engine);
+	if (!g_hostRenderingActive)
+		altsound_ma_engine_start(g_engine);
 
 	ALT_DEBUG(0, "END AltSoundInit()");
 	return true;
@@ -817,6 +877,42 @@ ALTSOUNDAPI float AltSoundGetGroupGain(ALTSOUND_SAMPLE_GROUP group)
 }
 
 /******************************************************
+ * AltSoundSetHostRendering
+ ******************************************************/
+
+ALTSOUNDAPI void AltSoundSetHostRendering(bool hostRendering)
+{
+	g_hostRendering = hostRendering;
+}
+
+/******************************************************
+ * AltSoundRender
+ ******************************************************/
+
+ALTSOUNDAPI size_t AltSoundRender(size_t frameCount)
+{
+	if (!g_hostRenderingActive || !g_engine)
+		return 0;
+
+	g_renderBuffer.resize(static_cast<size_t>(g_bufferSizeFrames) * g_channels);
+	size_t done = 0;
+	while (done < frameCount) {
+		const ma_uint64 n = std::min<ma_uint64>(frameCount - done, g_bufferSizeFrames);
+		ma_uint64 read = 0;
+		altsound_ma_engine_read_pcm_frames(g_engine, g_renderBuffer.data(), n, &read);
+		// While nothing plays the engine reads nothing: the host still gets the time it asked for, as silence,
+		// so that its stream keeps its lead
+		if (read < n)
+			std::fill(g_renderBuffer.begin() + static_cast<std::ptrdiff_t>(read * g_channels),
+				g_renderBuffer.begin() + static_cast<std::ptrdiff_t>(n * g_channels), 0.0f);
+		g_renderedFrames += n;
+		AltsoundEngineProcess(nullptr, g_renderBuffer.data(), n);
+		done += static_cast<size_t>(n);
+	}
+	return done;
+}
+
+/******************************************************
  * AltSoundShutdown
  ******************************************************/
 
@@ -827,7 +923,7 @@ ALTSOUNDAPI void AltSoundShutdown()
 
 	// Stop miniAudio's audio thread first so no further mixing/onProcess
 	// callbacks run while we tear down the streams and engine.
-	if (g_engine)
+	if (g_engine && !g_hostRenderingActive)
 		altsound_ma_engine_stop(g_engine);
 
 	// Discard any end-of-stream notifications that were never drained; the
@@ -863,6 +959,8 @@ ALTSOUNDAPI void AltSoundShutdown()
 		delete g_context;
 		g_context = nullptr;
 	}
+
+	g_hostRenderingActive = false;
 
 	std::lock_guard<std::mutex> lock(g_audioMutex);
 	g_audioCallback = nullptr;
