@@ -569,9 +569,13 @@ ALTSOUNDAPI bool AltSoundInit(const string& pinmamePath, const string& gameName,
 		// G-Sound only supports new CSV format. No need to specify format
 		// in the constructor
 		g_pProcessor = new GSoundProcessor(gameName, pinmame_path);
+		std::lock_guard<std::mutex> lock(io_mutex);
+		g_sampleGroups = (1u << MUSIC) | (1u << CALLOUT) | (1u << SFX) | (1u << SOLO) | (1u << OVERLAY);
 	}
 	else if (format == "altsound" || format == "legacy") {
 		g_pProcessor = new AltsoundProcessor(gameName, pinmame_path, format);
+		std::lock_guard<std::mutex> lock(io_mutex);
+		g_sampleGroups = (1u << MUSIC) | (1u << JINGLE) | (1u << SFX);
 	}
 	else {
 		ALT_ERROR(0, "Unknown AltSound format: %s", format.c_str());

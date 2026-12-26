@@ -276,7 +276,7 @@ bool AltsoundProcessorBase::isTrackedStream(const AltsoundStreamInfo* stream, un
 
 // ----------------------------------------------------------------------------
 
-bool AltsoundProcessorBase::setStreamVolume(unsigned int stream_in, const float vol_in)
+bool AltsoundProcessorBase::setStreamVolume(unsigned int stream_in, const float vol_in, const AltsoundStreamInfo* new_stream)
 {
 	ALT_DEBUG(0, "BEGIN: AltsoundProcessorBase::setVolume()");
 	ALT_INDENT;
@@ -284,7 +284,7 @@ bool AltsoundProcessorBase::setStreamVolume(unsigned int stream_in, const float 
 	if (stream_in == MINIAUDIO_NO_STREAM)
 		return true;
 
-	AltsoundStreamInfo* const stream = findStream(stream_in);
+	const AltsoundStreamInfo* const stream = new_stream ? new_stream : findStream(stream_in);
 	stream_vol[stream_in] = vol_in; // see reapplyStreamVolumes and setGroupGain
 	const float group_vol = stream ? getGroupGain(stream->stream_type) : 1.0f;
 	const float new_vol = vol_in * global_vol * master_vol * group_vol;

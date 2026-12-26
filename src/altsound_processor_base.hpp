@@ -143,8 +143,9 @@ protected: // functions
 	// and freed meanwhile (its AltsoundStreamInfo deleted)
 	static bool isTrackedStream(const AltsoundStreamInfo* stream, unsigned int hstream);
 
-	// set volume on provided stream
-	static bool setStreamVolume(unsigned int hstream, const float vol_in);
+	// set volume on provided stream. A stream that is not in channel_stream yet (the processor puts
+	// it there after setting it up) is passed as new_stream, or its group gain would be missed
+	static bool setStreamVolume(unsigned int hstream, const float vol_in, const AltsoundStreamInfo* new_stream = nullptr);
 
 	// get volume on provided stream (as last set with setStreamVolume, before the global and master
 	// volume), -FLT_MAX on error

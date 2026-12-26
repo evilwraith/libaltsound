@@ -419,7 +419,7 @@ bool AltsoundProcessor::process_music(AltsoundStreamInfo* stream_out)
 		// create new music stream
 		if (createStream(nullptr, stream_out)) {
 			// set music volume.  Will get ducked as needed later
-			if (setStreamVolume(stream_out->hstream, stream_out->gain)) {
+			if (setStreamVolume(stream_out->hstream, stream_out->gain, stream_out)) {
 				success = true;
 			}
 			else {
@@ -481,7 +481,7 @@ bool AltsoundProcessor::process_jingle(AltsoundStreamInfo* stream_out)
 	if (success) {
 		success = createStream((void*)&jingle_callback, stream_out);
 		if (success) {
-			success = setStreamVolume(stream_out->hstream, stream_out->gain);
+			success = setStreamVolume(stream_out->hstream, stream_out->gain, stream_out);
 			if (!success) {
 				ALT_WARNING(0, "FAILED AltsoundProcessorBase::setStreamVolume()");
 			}
@@ -505,7 +505,7 @@ bool AltsoundProcessor::process_sfx(AltsoundStreamInfo* stream_out)
 
 	// create new sfx stream
 	bool success = createStream((void*)&sfx_callback, stream_out);
-	if (success && !setStreamVolume(stream_out->hstream, stream_out->gain)) {
+	if (success && !setStreamVolume(stream_out->hstream, stream_out->gain, stream_out)) {
 		success = false;
 		ALT_WARNING(0, "FAILED AltsoundProcessorBase::setStreamVolume()");
 	}
